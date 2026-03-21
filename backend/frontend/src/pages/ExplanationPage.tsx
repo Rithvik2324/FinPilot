@@ -33,7 +33,7 @@ const ExplanationPage = () => {
           {t("explanation.heading")}
         </h2>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          {tr("These are the main factors currently increasing risk in your business.")}
+          {tr("These are the main financial drivers that need attention in your business right now.")}
         </p>
       </div>
 
@@ -50,7 +50,7 @@ const ExplanationPage = () => {
       {/* Tip */}
       <div className="mt-6 bg-primary/5 rounded-2xl p-4 border border-primary/10 animate-fade-in" style={{ animationDelay: "400ms" }}>
         <p className="text-sm text-foreground/80 leading-relaxed">
-          💡 <strong>Tip:</strong> Addressing the highest impact factors first will have the greatest effect on reducing your overall risk score.
+          <strong>Tip:</strong> Fix the first one or two drivers first. That usually improves cash position faster than spreading effort across everything.
         </p>
       </div>
     </AppLayout>

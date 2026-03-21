@@ -4,7 +4,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import SplashPage from "./pages/SplashPage";
-import LoginPage from "./pages/LoginPage";
 import LanguageSelect from "./pages/LanguageSelect";
 import FinancialInputPage from "./pages/FinancialInputPage";
 import RiskResultPage from "./pages/RiskResultPage";
@@ -27,7 +26,6 @@ const App = () => (
           <BrowserRouter>
             <Routes>
               <Route path="/" element={<SplashPage />} />
-              <Route path="/home" element={<LoginPage />} />
               <Route path="/language" element={<LanguageSelect />} />
               <Route path="/input" element={<FinancialInputPage />} />
               <Route path="/result" element={<RiskResultPage />} />

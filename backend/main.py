@@ -1,39 +1,18 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi import HTTPException, UploadFile, File
-from typing import List
 import json
-import csv
-import io
-from datetime import datetime
 
 from schemas.request_response import (
     InputData,
     CheckInputResponse,
     PredictResponse,
-    UserRegisterRequest,
-    UserRegisterResponse,
-    UserLoginRequest,
-    DailyCheckinRequest,
-    DailyCheckinResponse,
-    UserMetricsResponse,
-    DailyCheckinRecord,
 )
 
 from rules.rule_engine import evaluate_rules
 from utils.feature_engineering import compute_features
-from ml.predictor import predict_risk
 from xai.explain import generate_llm_explanation
+from risk_engine import score_financial_health
 import os
-from db.storage import (
-    init_db,
-    create_user,
-    get_user_by_email,
-    upsert_daily_checkin,
-    get_user_metrics,
-    get_user_checkins,
-    compute_rolling_metrics,
-)
 
 
 app = FastAPI(
@@ -166,6 +145,13 @@ def _merge_distinct(primary, fallback, limit=4):
 
 
 def _build_llm_explanation_ui(llm_explanation, risk_score, risk_level, reasons, actions):
+    if not reasons and not actions:
+        return {
+            "summary": f"Risk is {risk_level} ({risk_score}/100). No major rule-based warning signals were detected in the submitted data.",
+            "key_drivers": ["No major rule-based warning signals were detected."],
+            "immediate_actions": ["Keep monitoring sales, expenses, receivables, and cash balance each month."],
+        }
+
     parsed = _extract_json_object(llm_explanation or "")
     if parsed:
         summary = _simplify_phrase(str(parsed.get("summary") or "").strip())
@@ -208,59 +194,6 @@ def _to_float(value, default: float = 0.0) -> float:
 
 def _round2(value: float) -> float:
     return round(float(value), 2)
-
-
-def _pick_csv_value(row: dict, keys: List[str]):
-    for key in keys:
-        if key in row and str(row.get(key) or "").strip() != "":
-            return row.get(key)
-    return None
-
-
-def _parse_csv_float(value, default: float = 0.0) -> float:
-    if value is None:
-        return float(default)
-    text = str(value).strip()
-    if not text:
-        return float(default)
-    cleaned = (
-        text.replace(",", "")
-        .replace("₹", "")
-        .replace("$", "")
-        .replace("rs", "")
-        .replace("RS", "")
-        .strip()
-    )
-    try:
-        return float(cleaned)
-    except ValueError:
-        raise ValueError(f"Invalid numeric value: '{text}'")
-
-
-def _normalize_csv_date(value: str) -> str:
-    text = str(value or "").strip()
-    if not text:
-        raise ValueError("Missing date/checkin_date value")
-    # Accept YYYY-MM-DD directly.
-    try:
-        return datetime.strptime(text, "%Y-%m-%d").date().isoformat()
-    except ValueError:
-        pass
-    # Accept DD/MM/YYYY and MM/DD/YYYY style.
-    for fmt in ("%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y"):
-        try:
-            return datetime.strptime(text, fmt).date().isoformat()
-        except ValueError:
-            continue
-    raise ValueError(f"Unsupported date format: '{text}'")
-
-
-def _is_daily_mode(input_dict: dict) -> bool:
-    explicit = input_dict.get("use_daily_mode")
-    if explicit is not None:
-        return bool(explicit)
-    # Backward-compatible auto mode when user_id is provided.
-    return input_dict.get("user_id") is not None
 
 
 def compute_survival_metrics(input_dict):
@@ -334,14 +267,10 @@ app.add_middleware(
 )
 
 
-@app.on_event("startup")
-def startup_event():
-    init_db()
-
 
 @app.post("/check-input", response_model=CheckInputResponse)
 def check_input(data: InputData):
-    input_dict = {k: v for k, v in data.dict().items() if v is not None}
+    input_dict = {k: v for k, v in data.model_dump().items() if v is not None}
 
     if len(input_dict) < 2:
         return {
@@ -358,189 +287,10 @@ def check_input(data: InputData):
     }
 
 
-@app.post("/users/register", response_model=UserRegisterResponse)
-def register_user(data: UserRegisterRequest):
-    if not data.email.strip():
-        raise HTTPException(status_code=400, detail="Email is required")
-    if "@" not in data.email:
-        raise HTTPException(status_code=400, detail="Invalid email format")
-    if not data.name.strip():
-        raise HTTPException(status_code=400, detail="Name is required")
-    try:
-        return create_user(name=data.name, email=data.email)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-@app.post("/users/login", response_model=UserRegisterResponse)
-def login_user(data: UserLoginRequest):
-    if not data.email.strip():
-        raise HTTPException(status_code=400, detail="Email is required")
-    if "@" not in data.email:
-        raise HTTPException(status_code=400, detail="Invalid email format")
-    user = get_user_by_email(email=data.email)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found. Please create a new account.")
-    return user
-
-
-@app.post("/checkins/daily", response_model=DailyCheckinResponse)
-def create_daily_checkin(data: DailyCheckinRequest):
-    try:
-        return upsert_daily_checkin(data.dict())
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-@app.post("/checkins/upload-csv")
-async def upload_checkins_csv(user_id: int, file: UploadFile = File(...)):
-    filename = (file.filename or "").strip()
-    if not filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Please upload a .csv file")
-
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Uploaded CSV file is empty")
-
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded")
-
-    reader = csv.DictReader(io.StringIO(text))
-    if not reader.fieldnames:
-        raise HTTPException(status_code=400, detail="CSV header row is missing")
-
-    total_rows = 0
-    processed = 0
-    errors = []
-
-    for idx, row in enumerate(reader, start=2):
-        total_rows += 1
-        try:
-            date_raw = _pick_csv_value(row, ["checkin_date", "date", "day"])
-            sales_raw = _pick_csv_value(
-                row,
-                ["daily_sales", "sales", "sales_daily", "sales_per_day", "day_sales"],
-            )
-            expenses_raw = _pick_csv_value(
-                row,
-                ["daily_expenses", "expenses", "expenses_daily", "expenses_per_day", "day_expenses"],
-            )
-            receivables_raw = _pick_csv_value(row, ["receivables", "pending_payments"])
-            emi_raw = _pick_csv_value(row, ["loan_emi", "emi", "daily_loan_emi"])
-            cash_raw = _pick_csv_value(row, ["cash_balance", "cash", "daily_cash_balance"])
-
-            if sales_raw is None or expenses_raw is None:
-                raise ValueError("Missing required columns: daily_sales and/or daily_expenses")
-
-            payload = {
-                "user_id": int(user_id),
-                "checkin_date": _normalize_csv_date(date_raw),
-                "daily_sales": _parse_csv_float(sales_raw),
-                "daily_expenses": _parse_csv_float(expenses_raw),
-                "receivables": _parse_csv_float(receivables_raw, default=0.0),
-                "loan_emi": _parse_csv_float(emi_raw, default=0.0),
-                "cash_balance": _parse_csv_float(cash_raw, default=0.0),
-            }
-            upsert_daily_checkin(payload)
-            processed += 1
-        except Exception as exc:
-            errors.append({"line": idx, "error": str(exc)})
-
-    if processed == 0:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "message": "No rows were imported from CSV",
-                "total_rows": total_rows,
-                "errors": errors[:20],
-            },
-        )
-
-    latest_metrics = get_user_metrics(int(user_id))
-    return {
-        "user_id": int(user_id),
-        "total_rows": total_rows,
-        "processed_rows": processed,
-        "failed_rows": total_rows - processed,
-        "errors": errors[:20],
-        "latest_metrics": latest_metrics,
-    }
-
-
-@app.get("/users/{user_id}/metrics", response_model=UserMetricsResponse)
-def fetch_user_metrics(user_id: int):
-    metrics = get_user_metrics(user_id)
-    if not metrics:
-        return {
-            "user_id": int(user_id),
-            "last_checkin_date": None,
-            "monthly_sales": None,
-            "monthly_expenses": None,
-            "monthly_receivables": None,
-            "monthly_loan_emi": None,
-            "monthly_cash_balance": None,
-        }
-    return metrics
-
-
-@app.get("/users/{user_id}/checkins", response_model=List[DailyCheckinRecord])
-def fetch_user_checkins(user_id: int):
-    return get_user_checkins(user_id=user_id)
-
 
 @app.post("/predict", response_model=PredictResponse)
 def predict(data: InputData):
-    input_dict = data.dict()
-
-    # Daily mode: compute standardized monthly windows from SQLite check-ins.
-    if _is_daily_mode(input_dict):
-        user_id = input_dict.get("user_id")
-        if user_id is None:
-            survival = compute_survival_metrics(input_dict)
-            return {
-                "risk_score": 0,
-                "risk_level": "INSUFFICIENT DATA",
-                "reasons": ["Missing required input: user_id for daily mode"],
-                "actions": ["Provide user_id or disable daily mode"],
-                "llm_explanation": None,
-                "llm_explanation_ui": {
-                    "summary": "Insufficient data to generate an explanation.",
-                    "key_drivers": ["Missing required input: user_id for daily mode"],
-                    "immediate_actions": ["Provide user_id or disable daily mode"],
-                },
-                "survival_analysis": survival["survival_analysis"],
-                "priority_action": survival["priority_action"],
-            }
-
-        try:
-            rolling = compute_rolling_metrics(
-                user_id=int(user_id),
-                as_of_date=input_dict.get("as_of_date"),
-            )
-            # Inject computed standardized fields expected by ML/rules.
-            input_dict["monthly_sales"] = rolling["monthly_sales"]
-            input_dict["monthly_expenses"] = rolling["monthly_expenses"]
-            input_dict["sales_3_months_ago"] = rolling["sales_3_months_ago"]
-            input_dict["expenses_3_months_ago"] = rolling["expenses_3_months_ago"]
-        except ValueError as exc:
-            survival = compute_survival_metrics(input_dict)
-            return {
-                "risk_score": 0,
-                "risk_level": "INSUFFICIENT DATA",
-                "reasons": [str(exc)],
-                "actions": ["Register/login user before predicting in daily mode"],
-                "llm_explanation": None,
-                "llm_explanation_ui": {
-                    "summary": "Insufficient data to generate an explanation.",
-                    "key_drivers": [str(exc)],
-                    "immediate_actions": ["Register/login user before predicting in daily mode"],
-                },
-                "survival_analysis": survival["survival_analysis"],
-                "priority_action": survival["priority_action"],
-            }
-
+    input_dict = data.model_dump()
     # Enforce complete input for prediction; return clean response if anything is missing.
     required_fields = [
         "monthly_sales",
@@ -572,22 +322,38 @@ def predict(data: InputData):
     # Feature engineering is defensive against None/zero divisions.
     features = compute_features(input_dict)
 
-    probability = predict_risk(features)
-    risk_score = int(probability * 100)
-
-    if risk_score < 35:
-        risk_level = "LOW"
-    elif risk_score < 65:
-        risk_level = "MEDIUM"
-    else:
-        risk_level = "HIGH"
+    if input_dict["monthly_sales"] <= 0:
+        survival = compute_survival_metrics(input_dict)
+        return {
+            "risk_score": 0,
+            "risk_level": "INSUFFICIENT DATA",
+            "reasons": ["monthly_sales must be greater than 0"],
+            "actions": ["Enter a valid monthly sales value greater than 0"],
+            "llm_explanation": None,
+            "llm_explanation_ui": {
+                "summary": "A positive monthly sales value is required to analyze financial risk.",
+                "key_drivers": ["monthly_sales must be greater than 0"],
+                "immediate_actions": ["Enter a valid monthly sales value greater than 0"],
+            },
+            "survival_analysis": survival["survival_analysis"],
+            "priority_action": survival["priority_action"],
+        }
 
     # Use raw inputs + engineered features for explainability.
     # This allows momentum rules to run when past values are provided.
     rule_input = {**input_dict, **features}
     warnings, suggestions = evaluate_rules(rule_input)
-    reasons = [str(w) for w in warnings]
-    actions = [str(s) for s in suggestions]
+    scored = score_financial_health(input_dict, features)
+    reasons = list(scored["reasons"])
+    actions = list(scored["actions"])
+    for warning in warnings:
+        if str(warning) not in reasons:
+            reasons.append(str(warning))
+    for suggestion in suggestions:
+        if str(suggestion) not in actions:
+            actions.append(str(suggestion))
+    risk_score = int(scored["risk_score"])
+    risk_level = str(scored["risk_level"])
 
     llm_explanation = None
     try:
@@ -609,10 +375,13 @@ def predict(data: InputData):
     return {
         "risk_score": int(risk_score),
         "risk_level": str(risk_level),
-        "reasons": reasons,
-        "actions": actions,
+        "reasons": reasons[:4],
+        "actions": actions[:4],
+        "scoring_method": str(scored["scoring_method"]),
+        "factor_scores": scored["factor_scores"],
         "llm_explanation": llm_explanation,
         "llm_explanation_ui": llm_explanation_ui,
         "survival_analysis": survival["survival_analysis"],
         "priority_action": survival["priority_action"],
     }
+

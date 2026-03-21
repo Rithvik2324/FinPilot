@@ -19,8 +19,8 @@ import { useLanguage } from "@/lib/i18n";
 
 const loadingSteps = [
   "Validating financial inputs",
-  "Scoring risk model",
-  "Compiling recommendations",
+  "Reviewing financial pressure points",
+  "Compiling action guidance",
 ];
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
@@ -132,53 +132,13 @@ const FinancialInputPage = () => {
       setProgress((prev) => Math.min(92, prev + Math.random() * 12 + 3));
     }, 140);
 
-    let userId: number | null = null;
-    try {
-      const rawUser = localStorage.getItem("finpilot_user");
-      const parsedUser = rawUser ? JSON.parse(rawUser) : null;
-      if (parsedUser && typeof parsedUser.user_id === "number") {
-        userId = parsedUser.user_id;
-      }
-    } catch {
-      userId = null;
-    }
-
-    const checkinResponse = userId
-      ? await fetch(`${API_BASE}/checkins/daily`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            user_id: userId,
-            daily_sales: Number(fields.dailySales) || 0,
-            daily_expenses: Number(fields.dailyExpenses) || 0,
-            receivables,
-            loan_emi: emi,
-            cash_balance: cash,
-          }),
-        })
-          .then(async (resp) => {
-            if (!resp.ok) return null;
-            return await resp.json();
-          })
-          .catch(() => null)
-      : null;
-
-    const predictPayload = userId
-      ? {
-          user_id: userId,
-          use_daily_mode: true,
-          receivables,
-          loan_emi: emi,
-          cash_balance: cash,
-        }
-      : {
-          // Fallback to manual mode only if session user is unavailable.
-          monthly_sales: monthlySales,
-          monthly_expenses: monthlyExpenses,
-          receivables,
-          loan_emi: emi,
-          cash_balance: cash,
-        };
+    const predictPayload = {
+      monthly_sales: monthlySales,
+      monthly_expenses: monthlyExpenses,
+      receivables,
+      loan_emi: emi,
+      cash_balance: cash,
+    };
 
     const predictPromise = fetch(`${API_BASE}/predict`, {
       method: "POST",
@@ -216,9 +176,16 @@ const FinancialInputPage = () => {
       );
       return;
     }
-    if (checkinResponse) {
-      localStorage.setItem("finpilot_metrics", JSON.stringify(checkinResponse));
-    }
+    localStorage.setItem(
+      "finpilot_metrics",
+      JSON.stringify({
+        monthly_sales: monthlySales,
+        monthly_expenses: monthlyExpenses,
+        monthly_receivables: receivables,
+        monthly_loan_emi: emi,
+        monthly_cash_balance: cash,
+      }),
+    );
 
     if (progressTimerRef.current) {
       window.clearInterval(progressTimerRef.current);
@@ -281,7 +248,7 @@ const FinancialInputPage = () => {
 
       <div className="mb-6 bg-card rounded-2xl p-4 shadow-card border border-border animate-fade-in">
         <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
-          Auto-Calculated Monthly Values
+          Auto-Calculated Monthly View
         </h2>
         <div className="grid grid-cols-2 gap-3 text-sm">
           <div className="rounded-xl border border-border bg-secondary/40 p-3">
@@ -303,7 +270,7 @@ const FinancialInputPage = () => {
       {warnings.length > 0 && (
         <div className="mb-6">
           <h2 className="text-sm font-semibold text-muted-foreground mb-3 uppercase tracking-wider">
-            ⚠️ Real-time Warnings
+            Live Warnings
           </h2>
           <div className="space-y-2">
             {warnings.map((w, i) => (
@@ -323,7 +290,7 @@ const FinancialInputPage = () => {
       {!hasInput && (
         <div className="text-center py-8">
           <p className="text-muted-foreground text-sm">
-            Enter your financial details above to see real-time risk warnings.
+            Enter your financial details above to see warning signals and practical guidance.
           </p>
         </div>
       )}

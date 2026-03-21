@@ -35,9 +35,23 @@ const RiskResultPage = () => {
   const summaryText =
     tr(
       llmUi?.summary ||
-        "Your business shows elevated risk based on the financial indicators provided.",
+        "This guidance is based on the financial indicators you entered. Use it as an early warning signal, not a formal credit decision.",
     );
   const priorityAction = prediction?.priority_action;
+  const scoringMethod = String(prediction?.scoring_method || "rule_based_v1");
+  const factorScores = Array.isArray(prediction?.factor_scores) ? prediction.factor_scores : [];
+  const topFactors = [...factorScores]
+    .sort((a: { score: number }, b: { score: number }) => Number(b.score || 0) - Number(a.score || 0))
+    .slice(0, 3);
+
+  const factorLabels: Record<string, string> = {
+    profit_margin: "Profit margin pressure",
+    receivables_ratio: "Receivables pressure",
+    emi_ratio: "Debt repayment pressure",
+    cash_buffer_months: "Cash buffer weakness",
+    sales_growth_rate: "Sales slowdown",
+    expense_growth_rate: "Expense growth pressure",
+  };
 
   const monthlyExpenses = Number(analysis?.monthlyExpenses || 0);
   const monthlySales = Number(analysis?.monthlySales || 0);
@@ -57,6 +71,13 @@ const RiskResultPage = () => {
         <p className="text-sm text-muted-foreground text-center mt-4 leading-relaxed">
           {summaryText}
         </p>
+        <div className="mt-4 rounded-2xl border border-border bg-secondary/40 px-4 py-3 text-sm text-muted-foreground">
+          <p className="font-medium text-foreground">How this signal is calculated</p>
+          <p className="mt-1">
+            This result uses a rule-based financial health engine built from current business inputs such as margin, receivables, EMI load, cash buffer, and momentum.
+          </p>
+          <p className="mt-1 text-xs uppercase tracking-wide">Method: {scoringMethod}</p>
+        </div>
       </div>
 
       {/* Quick Stats */}
@@ -101,6 +122,32 @@ const RiskResultPage = () => {
         </div>
       )}
 
+      {topFactors.length > 0 && (
+        <div className="bg-card rounded-2xl p-4 shadow-card border border-border mb-6 animate-fade-in">
+          <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
+            Top score drivers
+          </h3>
+          <div className="space-y-3">
+            {topFactors.map((factor: { name: string; score: number; weight: number }) => (
+              <div key={factor.name} className="rounded-xl border border-border bg-secondary/40 px-3 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-foreground">{tr(factorLabels[factor.name] || factor.name)}</p>
+                  <p className="text-xs text-muted-foreground">
+                    intensity {(Number(factor.score || 0) * 100).toFixed(0)}%
+                  </p>
+                </div>
+                <div className="mt-2 h-2 rounded-full bg-secondary">
+                  <div
+                    className="h-2 rounded-full bg-primary transition-all"
+                    style={{ width: `${Math.max(4, Math.min(100, Number(factor.score || 0) * 100))}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {priorityAction && (
         <div className="bg-card rounded-2xl p-4 shadow-card border border-border mb-6 animate-fade-in">
           <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
@@ -126,8 +173,8 @@ const RiskResultPage = () => {
             <Brain className="w-5 h-5 text-primary" />
           </div>
           <div className="flex-1">
-            <h3 className="font-semibold text-foreground group-hover:text-primary transition-colors">{tr("Why is the risk high?")}</h3>
-            <p className="text-sm text-muted-foreground">{tr("Understand key risk factors")}</p>
+            <h3 className="font-semibold text-foreground group-hover:text-primary transition-colors">{tr("What should I watch closely?")}</h3>
+            <p className="text-sm text-muted-foreground">{tr("See the main financial pressure points")}</p>
           </div>
         </button>
 
@@ -139,8 +186,8 @@ const RiskResultPage = () => {
             <Lightbulb className="w-5 h-5 text-accent" />
           </div>
           <div className="flex-1">
-            <h3 className="font-semibold text-foreground group-hover:text-accent transition-colors">{tr("Get Recommendations")}</h3>
-            <p className="text-sm text-muted-foreground">{tr("Actionable steps to reduce risk")}</p>
+            <h3 className="font-semibold text-foreground group-hover:text-accent transition-colors">{tr("Get Action Plan")}</h3>
+            <p className="text-sm text-muted-foreground">{tr("Practical steps for the next 7 days")}</p>
           </div>
         </button>
 

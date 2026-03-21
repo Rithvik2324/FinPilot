@@ -31,7 +31,7 @@ const OptimizationPage = () => {
           {t("optimization.heading")}
         </h2>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          {tr("Start with these simple next steps to reduce risk.")}
+          {tr("Start with these simple next steps to improve cash health and reduce pressure.")}
         </p>
       </div>
 
@@ -48,7 +48,7 @@ const OptimizationPage = () => {
       {/* Summary */}
       <div className="mt-6 bg-accent/5 rounded-2xl p-4 border border-accent/10 animate-fade-in" style={{ animationDelay: "400ms" }}>
         <p className="text-sm text-foreground/80 leading-relaxed">
-          ✅ Focus on the first one or two actions this week for the fastest improvement.
+          Focus on the first one or two actions this week. This product is most useful as a weekly operating guide, not a one-time score.
         </p>
       </div>
     </AppLayout>

@@ -10,7 +10,7 @@ const SplashPage = () => {
   const handleContinue = () => {
     if (exiting) return;
     setExiting(true);
-    window.setTimeout(() => navigate("/home"), 760);
+    window.setTimeout(() => navigate("/language"), 760);
   };
 
   return (

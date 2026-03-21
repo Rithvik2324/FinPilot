@@ -1,12 +1,5 @@
 import { ArrowLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { UserCircle2, LogOut, Repeat } from "lucide-react";
 import { LANGUAGE_OPTIONS, useLanguage } from "@/lib/i18n";
 import { Moon, Sun } from "lucide-react";
 import { useThemeMode } from "@/lib/theme";
@@ -83,37 +76,16 @@ const AppLayout = ({ children, title, showBack = false, action, contentClassName
                 <Moon className="w-4 h-4 text-foreground" />
               )}
             </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="btn-smooth rounded-lg p-1.5 hover:bg-secondary"
-                  aria-label={t("app.openMenu")}
-                >
-                  <UserCircle2 className="w-5 h-5 text-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onClick={() => {
-                    clearSession();
-                    navigate("/home");
-                  }}
-                >
-                  <Repeat className="w-4 h-4 mr-2" />
-                  {t("app.switchUser")}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    clearSession();
-                    navigate("/");
-                  }}
-                >
-                  <LogOut className="w-4 h-4 mr-2" />
-                  {t("app.logout")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <button
+              type="button"
+              onClick={() => {
+                clearSession();
+                navigate("/");
+              }}
+              className="btn-smooth rounded-lg border border-border px-2 py-1.5 text-xs hover:bg-secondary"
+            >
+              {t("app.logout")}
+            </button>
           </div>
         </header>
       )}

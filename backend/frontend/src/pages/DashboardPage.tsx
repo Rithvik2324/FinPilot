@@ -7,12 +7,8 @@ import { TrendingUp, TrendingDown, AlertTriangle, CheckCircle, Info, HelpCircle 
 import { Tooltip as UITooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useLanguage } from "@/lib/i18n";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
-const REQUEST_TIMEOUT_MS = 15000;
 const TOUR_STORAGE_KEY = "finpilot_dashboard_tour_done_v1";
 const formatINR = (value: number) => `₹${Number(value || 0).toLocaleString()}`;
-const metricsCacheKey = (userId: number) => `finpilot_metrics_user_${userId}`;
-const historyCacheKey = (userId: number) => `finpilot_history_user_${userId}`;
 
 const renderTrendTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
@@ -46,12 +42,9 @@ const DashboardPage = () => {
   const [metrics, setMetrics] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [trendView, setTrendView] = useState<"daily" | "weekly" | "monthly">("weekly");
-  const [uploading, setUploading] = useState(false);
-  const [uploadMessage, setUploadMessage] = useState("");
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [tourCoachStyle, setTourCoachStyle] = useState<CSSProperties>({});
-  const uploadInputRef = useRef<HTMLInputElement>(null);
   const actionsCardRef = useRef<HTMLDivElement>(null);
   const indicatorsRef = useRef<HTMLDivElement>(null);
   const timeAnalysisRef = useRef<HTMLDivElement>(null);
@@ -78,60 +71,19 @@ const DashboardPage = () => {
   }, []);
 
   useEffect(() => {
-    const run = async () => {
-      try {
-        const rawUser = localStorage.getItem("finpilot_user");
-        const user = rawUser ? JSON.parse(rawUser) : null;
-        if (!user?.user_id) return;
-        const userId = Number(user.user_id);
-
-        // Show cached user-specific data immediately after re-login.
-        try {
-          const cachedMetrics = localStorage.getItem(metricsCacheKey(userId));
-          if (cachedMetrics) {
-            const parsed = JSON.parse(cachedMetrics);
-            setMetrics(parsed);
-            localStorage.setItem("finpilot_metrics", JSON.stringify(parsed));
-          }
-        } catch {
-          // ignore cache parse errors
-        }
-        try {
-          const cachedHistory = localStorage.getItem(historyCacheKey(userId));
-          if (cachedHistory) {
-            const parsed = JSON.parse(cachedHistory);
-            setHistory(Array.isArray(parsed) ? parsed : []);
-          }
-        } catch {
-          // ignore cache parse errors
-        }
-
-        const [metricsResp, historyResp] = await Promise.all([
-          fetch(`${API_BASE}/users/${userId}/metrics`),
-          fetch(`${API_BASE}/users/${userId}/checkins`),
-        ]);
-        if (metricsResp.ok) {
-          const data = await metricsResp.json();
-          setMetrics(data);
-          localStorage.setItem("finpilot_metrics", JSON.stringify(data));
-          localStorage.setItem(metricsCacheKey(userId), JSON.stringify(data));
-        }
-        if (historyResp.ok) {
-          const rows = await historyResp.json();
-          const safeRows = Array.isArray(rows) ? rows : [];
-          setHistory(safeRows);
-          localStorage.setItem(historyCacheKey(userId), JSON.stringify(safeRows));
-        }
-      } catch {
-        try {
-          const rawMetrics = localStorage.getItem("finpilot_metrics");
-          setMetrics(rawMetrics ? JSON.parse(rawMetrics) : null);
-        } catch {
-          setMetrics(null);
-        }
-      }
-    };
-    run();
+    try {
+      const rawMetrics = localStorage.getItem("finpilot_metrics");
+      setMetrics(rawMetrics ? JSON.parse(rawMetrics) : null);
+    } catch {
+      setMetrics(null);
+    }
+    try {
+      const rawHistory = localStorage.getItem("finpilot_history");
+      const parsed = rawHistory ? JSON.parse(rawHistory) : [];
+      setHistory(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setHistory([]);
+    }
   }, []);
 
   const tourSteps = useMemo(
@@ -162,7 +114,7 @@ const DashboardPage = () => {
       },
       {
         title: tr("Suggested improvements"),
-        description: tr("Follow these actions first to reduce risk fastest. Re-check daily after updates."),
+        description: tr("Follow these actions first to improve cash health. Re-check after each update."),
         target: suggestionsRef,
         anchor: "right" as const,
       },
@@ -258,85 +210,6 @@ const DashboardPage = () => {
     localStorage.setItem(TOUR_STORAGE_KEY, "1");
     setTourOpen(false);
     setTourStep(0);
-  };
-
-  const refreshDashboardData = async (userId: number) => {
-    const withTimeout = (url: string, options?: RequestInit) => {
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-      return fetch(url, { ...options, signal: controller.signal }).finally(() => window.clearTimeout(timeoutId));
-    };
-
-    const [metricsResp, historyResp] = await Promise.all([
-      withTimeout(`${API_BASE}/users/${userId}/metrics`),
-      withTimeout(`${API_BASE}/users/${userId}/checkins`),
-    ]);
-    if (metricsResp.ok) {
-      const data = await metricsResp.json();
-      setMetrics(data);
-      localStorage.setItem("finpilot_metrics", JSON.stringify(data));
-      localStorage.setItem(metricsCacheKey(userId), JSON.stringify(data));
-    }
-    if (historyResp.ok) {
-      const rows = await historyResp.json();
-      const safeRows = Array.isArray(rows) ? rows : [];
-      setHistory(safeRows);
-      localStorage.setItem(historyCacheKey(userId), JSON.stringify(safeRows));
-    }
-  };
-
-  const handleCsvUpload = async (file: File) => {
-    if (!file) return;
-    setUploadMessage("");
-    setUploading(true);
-    try {
-      const rawUser = localStorage.getItem("finpilot_user");
-      const user = rawUser ? JSON.parse(rawUser) : null;
-      if (!user?.user_id) {
-        setUploadMessage(tr("Please sign in first before uploading CSV."));
-        setUploading(false);
-        return;
-      }
-
-      const form = new FormData();
-      form.append("file", file);
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-      let resp: Response;
-      try {
-        resp = await fetch(`${API_BASE}/checkins/upload-csv?user_id=${user.user_id}`, {
-          method: "POST",
-          body: form,
-          signal: controller.signal,
-        });
-      } finally {
-        window.clearTimeout(timeoutId);
-      }
-
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        const detail = typeof data?.detail === "string" ? data.detail : data?.detail?.message;
-        setUploadMessage(tr(detail || "CSV upload failed."));
-        setUploading(false);
-        return;
-      }
-
-      const processed = Number(data?.processed_rows || 0);
-      const failed = Number(data?.failed_rows || 0);
-      setUploadMessage(
-        `${tr("Imported")} ${processed} ${tr("rows")}${failed ? `, ${failed} ${tr("failed")}` : ""}.`,
-      );
-      await refreshDashboardData(user.user_id);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        setUploadMessage(tr("CSV upload timed out. Check backend server and try again."));
-      } else {
-        setUploadMessage(tr("CSV upload failed due to network error."));
-      }
-    } finally {
-      setUploading(false);
-      if (uploadInputRef.current) uploadInputRef.current.value = "";
-    }
   };
 
   const monthlySales = Number(metrics?.monthly_sales || analysis?.monthlySales || 0);
@@ -602,27 +475,6 @@ const DashboardPage = () => {
           </button>
           <button
             type="button"
-            onClick={() => uploadInputRef.current?.click()}
-            disabled={uploading}
-            className="btn-smooth mt-3 w-full rounded-2xl bg-card text-foreground py-3 border border-border font-semibold hover:bg-secondary/50 disabled:opacity-60"
-          >
-            {uploading ? t("dashboard.uploadingCsv") : t("dashboard.uploadCsv")}
-          </button>
-          <input
-            ref={uploadInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) handleCsvUpload(file);
-            }}
-          />
-          {uploadMessage && (
-            <p className="mt-2 text-xs text-muted-foreground">{uploadMessage}</p>
-          )}
-          <button
-            type="button"
             onClick={() => {
               setTourStep(0);
               setTourOpen(true);
@@ -816,7 +668,7 @@ const DashboardPage = () => {
           </div>
         )}
         <p className="text-xs text-muted-foreground mt-3">
-          {tr("This trend is auto-estimated from your daily inputs and current financial load.")}
+          {tr("This trend is estimated from your daily inputs and current financial load. Use it for internal guidance, not formal lending or underwriting decisions.")}
         </p>
       </div>
 
@@ -937,3 +789,4 @@ const DashboardPage = () => {
 };
 
 export default DashboardPage;
+

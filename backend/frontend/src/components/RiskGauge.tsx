@@ -67,7 +67,7 @@ const RiskGauge = ({ percentage, level }: RiskGaugeProps) => {
             : "bg-risk-high/10 text-risk-high"
         }`}
       >
-        {level} RISK
+        {level} SIGNAL
       </span>
     </div>
   );
